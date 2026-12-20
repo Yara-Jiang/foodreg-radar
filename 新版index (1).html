@@ -1,0 +1,47 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FoodReg Radar · 食品法规观察</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f2f6f7;color:#102f3c;font:16px/1.65 system-ui,sans-serif}main,header{max-width:980px;margin:auto;padding:24px}header{display:flex;align-items:center;justify-content:space-between}b{letter-spacing:.5px}small,p{color:#516877}section{background:radial-gradient(circle at 90% 50%,#195a60,#0c2838 65%);color:white;padding:28px 32px;border-radius:20px;position:relative;overflow:hidden}section:after{content:"";position:absolute;right:-60px;top:-150px;width:460px;height:460px;background:repeating-radial-gradient(circle,#84ead433 0 1px,transparent 2px 38px);pointer-events:none}h1{font-size:clamp(25px,5vw,36px);margin:8px 0}section small{color:#a7e7d5;letter-spacing:2px}main{padding-top:0}nav{display:flex;gap:12px;margin:22px 0;flex-wrap:wrap}input,select,label{font:inherit;border:1px solid #d5dfe3;background:white;padding:10px 14px;border-radius:10px;min-width:0}input{flex:1;min-width:150px}label,a{color:#036b5c;cursor:pointer}article{background:white;border:1px solid #e0e8eb;border-radius:14px;margin:14px 0;padding:20px 24px}h2{font-size:19px;margin:8px 0}em{font-style:normal;color:#066254;background:#dcf4ea;padding:4px 10px;border-radius:7px;font-size:14px}article div{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px}p{margin:6px 0 14px}a{font-weight:600;text-decoration:none}a:hover{text-decoration:underline}@media(max-width:600px){main,header{padding:14px}section,article{padding:18px}nav input{flex-basis:100%}header small{font-size:11px}}
+button{font:inherit;color:#036b5c;background:white;border:1px solid #ccd;border-radius:8px;padding:7px;cursor:pointer}#status{display:block;margin:10px 0}</style>
+<header><b>◎ FoodReg Radar</b><small>V2.0 · 法规资料库</small></header><main>
+<section><small>REGULATORY WATCH</small><h1>中欧食品法规观察</h1><div id="stats"></div></section>
+<nav><input id="query" type="search" placeholder="搜索法规、原料或机构" aria-label="搜索"><select id="area" aria-label="地区"><option value="">全部地区</option><option>中国</option><option>欧盟</option><option>爱尔兰</option></select><label tabindex="0" onkeydown="if(event.key==='Enter')this.click()">导入 JSON<input type="file" id="file" accept=".json" hidden></label></nav>
+<small id="status" role="status"></small><div id="list"></div><small><button id="refresh">刷新云端数据</button>　日期按设备当地日历计算。摘要供初筛，适用范围及具体义务请核对官方原文。导入只影响本次浏览。</small></main>
+<script>
+const $=id=>document.getElementById(id);
+let rows=[];
+function add(parent,tag,value){let el=document.createElement(tag);el.textContent=value;parent.append(el);return el}
+function render(){
+let q=$('query').value.trim().toLowerCase(),a=$('area').value;
+let data=rows.filter(r=>(!a||r.region===a)&&Object.values(r).join(' ').toLowerCase().includes(q));
+let t=new Date(),today=Date.UTC(t.getFullYear(),t.getMonth(),t.getDate());
+let days=r=>r.date?(Date.parse(r.date)-today)/86400000:null;
+$('stats').textContent='已匹配 '+data.length+' 条   ·   未来 90 天内实施 '+data.filter(r=>days(r)>0&&days(r)<=90).length+' 项';
+let list=$('list');list.replaceChildren();if(rows.length&&!data.length)add(list,'p','没有匹配记录，请更改关键词或地区。');
+for(let r of data){
+let c=add(list,'article',''),top=add(c,'div','');add(top,'em',r.region+' · '+r.type);add(top,'small',r.agency);add(c,'h2',r.title);add(c,'p',r.summary);
+let foot=add(c,'div',''),d=days(r);add(foot,'small',d===null?'实施日期未填或不适用':r.date+' 实施 · '+(d>0?'还有 '+d+' 天':d===0?'今天':'已到实施日期'));let link=add(foot,'a','查看官方来源 ↗');link.href=r.url;link.target='_blank';link.rel='noopener noreferrer';
+}}
+function update(x,source){
+if(!Array.isArray(x)||!x.every(r=>r&&['region','type','agency','summary','title','date','url'].every(k=>typeof r[k]==='string')&&/^https:\/\//.test(r.url)&&/(^|\.)(gov\.cn|europa\.eu|fsai\.ie|irishstatutebook\.ie|cfsa\.net\.cn)$/.test(new URL(r.url).hostname)&&(!r.date||(/^\d{4}-\d\d-\d\d$/.test(r.date)&&new Date(r.date).toISOString().slice(0,10)===r.date))))throw Error();
+rows=x;$('status').textContent=source+' · 共 '+x.length+' 条';render()}
+$('area').onchange=$('query').oninput=render;
+$('file').onchange=async e=>{try{update(JSON.parse(await e.target.files[0].text()),'本地导入')}catch{$('status').textContent='导入失败，已保留原列表。请检查字段、日期和来源域名。'}e.target.value=''};
+async function read(base,key){
+const url=base+'/rest/v1/regulations?select=id,region,title,agency,type,date,summary,url,review_status&order=id.desc&limit=1000';
+const res=await fetch(url,{headers:{apikey:key},cache:'no-store',redirect:'error',signal:AbortSignal.timeout(20000)});
+if(!res.ok)throw Error('HTTP '+res.status+' · '+({401:'请核对项目地址与公开密钥是否属于同一个项目。',403:'请检查 anon 的读取权限。',404:'请检查项目地址和 regulations 表。'}[res.status]||'请检查 Data API 和数据库字段。'));
+const records=await res.json();
+if(!Array.isArray(records)||records.some(r=>r.review_status!=='approved'))throw Error('检测到非公开记录或异常响应，已停止加载。请检查 RLS 策略。');
+return records.map(({region,title,agency,type,date,summary,url})=>({region,title,agency,type,date:date??'',summary,url}))
+}
+async function loadCloud(){
+$('refresh').disabled=$('file').disabled=true;
+rows=[];render();$('stats').textContent='正在读取…';$('status').textContent='';
+try{
+const data=await read('https://evezlwtnxnfmmtjetvyo.supabase.co','sb_publishable_mjeTwntJ3ael0Aq3uu5zUQ_S0lkrgbr');
+update(data,data.length?'云端已审核 · 最新 '+data.length+' 条（最多 1000 条）':'云端连接成功 · 目前没有可见的已审核记录');
+}catch(e){$('stats').textContent='云端加载失败';$('status').textContent=e.message+' 请检查网络或项目配置。'}
+finally{$('refresh').disabled=$('file').disabled=false}
+}
+$('refresh').onclick=loadCloud;loadCloud();
+</script></html>
