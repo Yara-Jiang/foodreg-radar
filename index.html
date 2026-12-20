@@ -1,0 +1,36 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FoodReg Radar · 食品法规观察</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f2f6f7;color:#102f3c;font:16px/1.65 system-ui,sans-serif}main,header{max-width:980px;margin:auto;padding:24px}header{display:flex;align-items:center;justify-content:space-between}b{letter-spacing:.5px}small,p{color:#516877}section{background:radial-gradient(circle at 90% 50%,#195a60,#0c2838 65%);color:white;padding:28px 32px;border-radius:20px;position:relative;overflow:hidden}section:after{content:"";position:absolute;right:-60px;top:-150px;width:460px;height:460px;background:repeating-radial-gradient(circle,#84ead433 0 1px,transparent 2px 38px);pointer-events:none}h1{font-size:clamp(25px,5vw,36px);margin:8px 0}section small{color:#a7e7d5;letter-spacing:2px}main{padding-top:0}nav{display:flex;gap:12px;margin:22px 0;flex-wrap:wrap}input,select,label{font:inherit;border:1px solid #d5dfe3;background:white;padding:10px 14px;border-radius:10px;min-width:0}input{flex:1;min-width:150px}label,a{color:#036b5c;cursor:pointer}article{background:white;border:1px solid #e0e8eb;border-radius:14px;margin:14px 0;padding:20px 24px}h2{font-size:19px;margin:8px 0}em{font-style:normal;color:#066254;background:#dcf4ea;padding:4px 10px;border-radius:7px;font-size:14px}article div{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px}p{margin:6px 0 14px}a{font-weight:600;text-decoration:none}a:hover{text-decoration:underline}@media(max-width:600px){main,header{padding:14px}section,article{padding:18px}nav input{flex-basis:100%}header small{font-size:11px}}
+</style>
+<header><b>◎ FoodReg Radar</b><small>个人作品 · 公开资料</small></header><main>
+<section><small>REGULATORY WATCH</small><h1>中欧食品法规观察</h1><div id="stats"></div></section>
+<nav><input id="query" type="search" placeholder="搜索法规、原料或机构" aria-label="搜索"><select id="area" aria-label="地区"><option value="">全部地区</option><option>中国</option><option>欧盟</option><option>爱尔兰</option></select><label tabindex="0" onkeydown="if(event.key==='Enter')this.click()">导入 JSON<input type="file" id="file" accept=".json" hidden></label></nav>
+<small id="status" role="status"></small><div id="list"></div><small>日期按设备当地日历计算。摘要供初筛，适用范围及具体义务请核对官方原文。导入只影响本次浏览。</small></main>
+<script>
+const $=id=>document.getElementById(id);
+let rows=[
+{"region":"中国","title":"2026 年第 7 号公告｜22 种“三新食品”","agency":"国家卫生健康委","type":"公告","date":"","summary":"关注发酵法 β-乳球蛋白、食品用香料和营养强化剂等条目。核查原料规格、适用食品类别与人群限制。","url":"https://zwfw.nhc.gov.cn/kzx/tzgg/sptjjxpzsp_224/202611/t20261127_3395.html"},
+{"region":"中国","title":"食品标识监督管理办法 · 第 100 号令","agency":"国家市场监督管理总局","type":"部门规章","date":"2027-03-16","summary":"建议对照原文梳理在售产品包装及标识更新计划，记录受影响的产品和复核负责人。","url":"https://www.samr.gov.cn/zw/zfxxgk/fdzdgknr/fgs/art/2025/art_4edcff1e8d894890a012aac1e974c1ff.html"},
+{"region":"欧盟","title":"Novel Food status Catalogue · 新食品状态目录","agency":"European Commission","type":"参考工具","date":"","summary":"查找原料的食用历史线索。目录为参考工具，需另行核对具体授权和适用条件。","url":"https://food.ec.europa.eu/food-safety/novel-food/novel-food-status-catalogue_en"}
+]
+;
+function add(parent,tag,value){let el=document.createElement(tag);el.textContent=value;parent.append(el);return el}
+function render(){
+let q=$('query').value.trim().toLowerCase(),a=$('area').value;
+let data=rows.filter(r=>(!a||r.region===a)&&Object.values(r).join(' ').toLowerCase().includes(q));
+let t=new Date(),today=Date.UTC(t.getFullYear(),t.getMonth(),t.getDate());
+let days=r=>r.date?(Date.parse(r.date)-today)/86400000:null;
+$('stats').textContent='已匹配 '+data.length+' 条   ·   未来 90 天内实施 '+data.filter(r=>days(r)>0&&days(r)<=90).length+' 项';
+let list=$('list');list.replaceChildren();if(!data.length)add(list,'p','没有匹配记录，请更改关键词或地区。');
+for(let r of data){
+let c=add(list,'article',''),top=add(c,'div','');add(top,'em',r.region+' · '+r.type);add(top,'small',r.agency);add(c,'h2',r.title);add(c,'p',r.summary);
+let foot=add(c,'div',''),d=days(r);add(foot,'small',d===null?'实施日期未填或不适用':r.date+' 实施 · '+(d>0?'还有 '+d+' 天':d===0?'今天':'已到实施日期'));let link=add(foot,'a','查看官方来源 ↗');link.href=r.url;link.target='_blank';link.rel='noopener noreferrer';
+}}
+function update(x,source){
+if(!Array.isArray(x)||!x.every(r=>r&&['region','type','agency','summary','title','date','url'].every(k=>typeof r[k]==='string')&&/^https:\/\//.test(r.url)&&/(^|\.)(gov\.cn|europa\.eu|fsai\.ie|irishstatutebook\.ie|cfsa\.net\.cn)$/.test(new URL(r.url).hostname)&&(!r.date||(/^\d{4}-\d\d-\d\d$/.test(r.date)&&new Date(r.date).toISOString().slice(0,10)===r.date))))throw Error();
+rows=x;$('status').textContent=source+' · 共 '+x.length+' 条';render()}
+$('area').onchange=$('query').oninput=render;
+$('file').onchange=async e=>{try{update(JSON.parse(await e.target.files[0].text()),'本地导入')}catch{$('status').textContent='导入失败，已保留原列表。请检查字段、日期和来源域名。'}e.target.value=''};
+if(location.protocol==='file:')update(rows,'离线示例，修改后请重新导入 data.json');
+else fetch('./data.json',{cache:'no-store'}).then(r=>r.json()).then(x=>update(x,'网站数据 · 非实时')).catch(()=>{$('status').textContent='网站数据加载失败，请检查 data.json。';$('stats').textContent='暂不可用'});
+</script></html>
