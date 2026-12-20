@@ -87,13 +87,14 @@ jobs:
               else: return ''
               env={'PATH':'/usr/bin:/bin','LANG':'C.UTF-8','HOME':'/tmp'}
               return subprocess.run(cmd,input=raw,capture_output=True,env=env,check=True,timeout=35).stdout.decode().strip()
+          official={14: ('t20250512_3058.html', ['https://www.nhc.gov.cn/sps/c100088/202505/c3f86f8a80b34251892cf040bb4b218e/files/1746697805401_88471.pdf', 'https://www.nhc.gov.cn/sps/c100088/202505/c3f86f8a80b34251892cf040bb4b218e/files/1746697804675_43520.pdf', 'https://www.nhc.gov.cn/sps/c100088/202505/c3f86f8a80b34251892cf040bb4b218e/files/1746697804957_53177.pdf']), 16: ('t20250212_2998.html', ['https://www.nhc.gov.cn/sps/c100088/202502/943dcc40bc45486cbcda67859bf1fddb/files/1741760236048_98505.pdf', 'https://www.nhc.gov.cn/sps/c100088/202502/943dcc40bc45486cbcda67859bf1fddb/files/1741760235904_75508.pdf', 'https://www.nhc.gov.cn/sps/c100088/202502/943dcc40bc45486cbcda67859bf1fddb/files/1741760235962_63754.pdf']), 18: ('t20241217_2963.html', ['https://www.nhc.gov.cn/sps/c100088/202412/ccde2b21bdb8482c9aa08ee54ac775eb/files/1736390721427_73537.pdf', 'https://www.nhc.gov.cn/sps/c100088/202412/ccde2b21bdb8482c9aa08ee54ac775eb/files/1736390722086_81194.pdf', 'https://www.nhc.gov.cn/sps/c100088/202412/ccde2b21bdb8482c9aa08ee54ac775eb/files/1736390722155_80035.pdf'])}
           def main():
               save=os.environ['MODE']=='write'
               rows=rpc()
               done=added=skips=errors=0
               with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as f:
                   def log(t): print(t,file=f,flush=True)
-                  log('## 3.3 · '+('写入' if save else '预览')+'\n')
+                  log('## 3.3.1 · '+('写入' if save else '预览')+'\n')
                   def item(t,link=None):
                       nonlocal done,added,skips
                       label='附件' if link else '正文'
@@ -107,7 +108,7 @@ jobs:
                           n=rpc(p_id=i,p_url=url,p_file=link,p_text=t) if link else rpc('foodreg_body_v1',p_id=i,p_url=url,p_body=t)
                           added+=n
                           status='已写入' if n else '已有或状态变化'
-                      clean=lambda s:re.sub('[^一-鿿a-zA-Z0-9，。、（）]',' ',s)
+                      clean=lambda s:re.sub('[^一-鿿a-zA-Z0-9，。、（）./%²μ℃+-]',' ',s)
                       log(f'- ID {i} {label} {status} {len(t)} 字符 · {clean(t[:55])} … {clean(t[-35:])}')
                   for r in rows:
                       i=int(r['id'])
@@ -121,7 +122,12 @@ jobs:
                               item(t)
                           else:
                               if not re.fullmatch(r'^https://zwfw[.]nhc[.]gov[.]cn/kzx/tzgg/sptjjxpzsp_224/[0-9]{6}/t[0-9]+_[0-9]+[.]html$',url): raise ValueError()
-                              links=list(files(page(url),url))
+                              if i in official:
+                                  suffix,links=official[i]
+                                  if not url.endswith('/'+suffix): raise ValueError('page mismatch')
+                                  log(f'- ID {i} 使用已核对的卫健委 PDF 地址')
+                              else:
+                                  links=list(files(page(url),url))
                               log(f'- ID {i} 发现 {len(links)} 条附件链接')
                               if not links or len(links)>8:
                                   skips+=1
