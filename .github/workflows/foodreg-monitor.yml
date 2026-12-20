@@ -1,0 +1,75 @@
+name: FoodReg Preview
+on:
+  workflow_dispatch:
+permissions: {}
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Check official sources
+        shell: bash
+        run: |
+          python3 - <<'PYTHON'
+          import os, re, sys, json
+          from html.parser import HTMLParser
+          from urllib.request import Request, urlopen
+          from urllib.parse import urljoin, urlsplit
+
+          sources = {
+              '国家卫健委': ('https://zwfw.nhc.gov.cn/kzx/tzgg/sptjjxpzsp_224/', r'/kzx/tzgg/sptjjxpzsp_224/\d{6}/t\d+_\d+\.html'),
+              '市场监管总局': ('https://www.samr.gov.cn/spscs/', r'/spscs/tzgg/art/\d{4}/art_[a-zA-Z0-9_-]+\.html')
+          }
+
+          class Links(HTMLParser):
+              href = None
+              def __init__(self):
+                  super().__init__()
+                  self.items = {}
+              def handle_starttag(self, tag, attrs):
+                  if tag == 'a':
+                      a = dict(attrs)
+                      self.href, self.title, self.parts = a.get('href'), a.get('title'), []
+              def handle_data(self, text):
+                  if self.href:
+                      self.parts.append(text)
+              def handle_endtag(self, tag):
+                  if tag != 'a' or not self.href:
+                      return
+                  link = urlsplit(urljoin(base, self.href))
+                  self.href = None
+                  title = ' '.join((self.title or ''.join(self.parts)).split())
+                  if (link.scheme in ('http','https') and link.netloc == urlsplit(base).netloc
+                          and re.fullmatch(pattern, link.path) and len(title) >= 5):
+                      self.items['https://' + link.netloc + link.path] = title[:220]
+
+          errors = 0
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf8') as out:
+              print('# FoodReg Radar · 官网采集测试\n仅展示当前页面命中项，未判定是否新增，未写入数据库。', file=out)
+              for name, (base, pattern) in sources.items():
+                  print(f'\n## [{name}]({base})', file=out)
+                  try:
+                      with urlopen(Request(base, headers={'User-Agent':'FoodRegRadar/3.0 (public notice preview)'}), timeout=25) as response:
+                          if urlsplit(response.url).netloc != urlsplit(base).netloc:
+                              raise ValueError('跳转到其他域名')
+                          raw = response.read(4000001)
+                          if len(raw) > 4000000:
+                              raise ValueError('响应过大')
+                      parser = Links()
+                      try:
+                          page = raw.decode('utf-8-sig')
+                      except UnicodeDecodeError:
+                          page = raw.decode('gb18030')
+                      parser.feed(page)
+                      parser.close()
+                      if not parser.items:
+                          raise ValueError('没有解析出符合规则的链接，请检查栏目或页面结构')
+                      print(f'匹配 {len(parser.items)} 条，按网址去重，最多显示 10 条。\n', file=out)
+                      for url, title in list(parser.items.items())[:10]:
+                          title = re.sub(r'[^\w\s，。、《》：“”（）·【】—-]', ' ', title)
+                          print(f'- [{title}]({url})', file=out)
+                  except Exception as exc:
+                      errors += 1
+                      print(f'采集失败：{type(exc).__name__} {str(exc)[:160]}', file=out)
+          sys.exit(int(errors > 0))
+          PYTHON
