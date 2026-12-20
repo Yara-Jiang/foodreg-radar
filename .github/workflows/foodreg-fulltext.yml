@@ -1,0 +1,117 @@
+name: FoodReg Full Text
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Preview or write pending HTML text
+        required: true
+        type: choice
+        default: preview
+        options: [preview, write]
+permissions: {}
+concurrency: foodreg-fulltext
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    steps:
+      - name: Fetch official pages
+        env:
+          MODE: ${{ inputs.mode }}
+          FOODREG_TOKEN: ${{ secrets.FOODREG_TOKEN }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
+        shell: bash
+        run: |
+          python3 - <<'PYTHON'
+          import os,json,re,time,html
+          from html.parser import HTMLParser
+          from urllib.request import build_opener,Request,HTTPRedirectHandler
+
+          class StopRedirect(HTTPRedirectHandler):
+              def redirect_request(self,*args): return None
+          client=build_opener(StopRedirect())
+          def rpc(**args):
+              data=json.dumps(dict(p_token=os.environ['FOODREG_TOKEN'],**args)).encode()
+              req=Request('https://evezlwtnxnfmmtjetvyo.supabase.co/rest/v1/rpc/foodreg_body_v1',data,{'apikey':os.environ['SUPABASE_PUBLISHABLE_KEY'],'Content-Type':'application/json'})
+              with client.open(req,timeout=15) as r: return json.load(r)
+
+          class Article(HTMLParser):
+              def __init__(self):
+                  super().__init__()
+                  self.stack=[]
+                  self.parts={}
+                  self.links=set()
+              def handle_starttag(self,t,attrs):
+                  a=dict(attrs)
+                  keys=(a.get('id') or '').lower().split()+(a.get('class') or '').lower().split()
+                  if t=='a' and re.search(r'[.](pdf|docx?|xlsx?|zip|rar|ofd)(?:[?#]|$)',a.get('href') or '',re.I):
+                      self.links.add(a['href'])
+                  if t in ('br','hr'): self.handle_data('\n')
+                  if t in 'area base br col embed hr img input link meta param source track wbr'.split(): return
+                  skip=t in ('script','style','nav','footer','header','aside','noscript','form','button') or 'hidden' in a
+                  target=t=='article' or bool(set(keys)&set('trs_editor trs_ueditor article-content article_content articlecontent art_content artcontent content-body content_body zwgk-content detail-content detail_content zoom con_text xq_content wenzhang zhengwen'.split()))
+                  if target: self.parts[len(self.parts)]=[]
+                  self.stack.append((t,skip,len(self.parts)-1 if target else None))
+                  if t in ('p','div','li','tr','h2','h3'): self.handle_data('\n')
+              def handle_endtag(self,t):
+                  if t in ('td','th'): self.handle_data(' | ')
+                  for i in range(len(self.stack)-1,-1,-1):
+                      if self.stack[i][0]==t:
+                          del self.stack[i:]
+                          return
+              def handle_data(self,s):
+                  if any(x[1] for x in self.stack): return
+                  for _,_,k in self.stack:
+                      if k is not None: self.parts[k].append(s)
+          def extract(page):
+              page=re.sub(r'<!--\s*enpcontent\s*-->','<article>',page,flags=re.I)
+              page=re.sub(r'<!--\s*/enpcontent\s*-->','</article>',page,flags=re.I)
+              p=Article()
+              p.feed(page)
+              candidates=[]
+              for part in p.parts.values():
+                  lines=[' '.join(x.split()) for x in ''.join(part).splitlines()]
+                  body='\n'.join(x for x in lines if x)
+                  if 100<=len(body)<=100000 and len(re.findall('[一-鿿]',body))>=50 and not re.search('网站地图|网站标识码|访问验证|验证码|�',body):
+                      candidates.append(body)
+              return max(candidates,key=len,default=''),len(p.links)
+          def fetch(url):
+              if not re.fullmatch(r'^https://zwfw[.]nhc[.]gov[.]cn/kzx/tzgg/sptjjxpzsp_224/[0-9]{6}/t[0-9]+_[0-9]+[.]html$|^https://www[.]samr[.]gov[.]cn/spscs/tzgg/art/[0-9]{4}/art_[a-zA-Z0-9_-]+[.]html$',url): raise ValueError()
+              req=Request(url,headers={'User-Agent':'FoodRegRadar/3.2 (public document monitor)'})
+              with client.open(req,timeout=12) as r:
+                  if r.headers.get_content_type()!='text/html': raise ValueError()
+                  raw=r.read(4000001)
+              if len(raw)>4000000: raise ValueError()
+              try: page=raw.decode('utf-8-sig')
+              except UnicodeDecodeError: page=raw.decode('gb18030')
+              return extract(page)
+
+          def main():
+              save=os.environ['MODE']=='write'
+              rows=rpc()
+              ok=written=errors=0
+              with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as out:
+                  print('## 正文采集 · '+('写入' if save else '预览')+'\n\n仅处理网页文字。附件和图片须另行核对。\n',file=out)
+                  for row in rows:
+                      i=int(row['id'])
+                      time.sleep(1)
+                      try:
+                          body,links=fetch(row['url'])
+                          if not body:
+                              print(f'- ID {i} 未定位可靠正文，跳过。附件线索 {links}',file=out)
+                              continue
+                          ok+=1
+                          status='预览'
+                          if save:
+                              n=rpc(p_id=i,p_url=row['url'],p_body=body)
+                              written+=n
+                              status='已写入' if n else '记录已变化，跳过'
+                          sample=re.sub(r'[^一-鿿a-zA-Z0-9，。、“”《》（） ]',' ',body[:100])
+                          print(f'- ID {i} {status} · {len(body)} 字符 · 附件线索 {links} · {sample}',file=out)
+                      except Exception as e:
+                          errors+=1
+                          print(f'- ID {i} 失败 {type(e).__name__} {getattr(e,"code","")}',file=out)
+                  print(f'\n候选 {len(rows)}，提取 {ok}，写入 {written}，失败 {errors}。',file=out)
+              if errors or (rows and not ok): raise SystemExit(1)
+          if __name__=='__main__': main()
+          PYTHON
