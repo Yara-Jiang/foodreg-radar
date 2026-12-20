@@ -2,7 +2,10 @@ name: FoodReg Preview
 on:
   workflow_dispatch:
   schedule:
-    - cron: "17 10 * * *"  # 北京时间每天 18:17
+    - cron: "17 23 * * *"  # 北京时间 07:17
+    - cron: "47 3 * * *"   # 北京时间 11:47
+    - cron: "17 7 * * *"   # 北京时间 15:17
+    - cron: "17 10 * * *"  # 北京时间 18:17
 permissions: {}
 jobs:
   preview:
