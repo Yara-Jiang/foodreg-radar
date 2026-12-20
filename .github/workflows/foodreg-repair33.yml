@@ -1,0 +1,140 @@
+name: FoodReg Repair 33
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Check pages and attachments
+        required: true
+        type: choice
+        default: preview
+        options: [preview, write]
+permissions: {}
+concurrency: foodreg-fulltext
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Install document readers
+        run: sudo apt-get update -qq && sudo apt-get install -y python3-lxml poppler-utils antiword
+      - name: Fetch official pages
+        env:
+          MODE: ${{ inputs.mode }}
+          FOODREG_TOKEN: ${{ secrets.FOODREG_TOKEN }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
+        shell: bash
+        run: |
+          /usr/bin/python3 - <<'PYTHON'
+          import os,re,json,time,subprocess,io,zipfile,tempfile
+          from urllib.request import build_opener,Request,HTTPRedirectHandler
+          from urllib.parse import urljoin,urlsplit,urldefrag,quote
+          from lxml import html,etree
+          class Stop(HTTPRedirectHandler):
+              def redirect_request(self,*args): return None
+          client=build_opener(Stop())
+          def rpc(fn='foodreg_files33',**kw):
+              req=Request('https://evezlwtnxnfmmtjetvyo.supabase.co/rest/v1/rpc/foodreg_body_v1'.rsplit('/',1)[0]+'/'+fn,json.dumps(dict(p_token=os.environ['FOODREG_TOKEN'],**kw)).encode(),{'apikey':os.environ['SUPABASE_PUBLISHABLE_KEY'],'Content-Type':'application/json'})
+              with client.open(req,timeout=25) as r: return json.load(r)
+          def get(url):
+              time.sleep(1)
+              with client.open(Request(url,headers={'User-Agent':'FoodRegRadar/3.3'}),timeout=20) as r:
+                  raw=r.read(16000001)
+              if len(raw)>16000000: raise ValueError('size')
+              return raw
+          def page(url):
+              raw=get(url)
+              try: s=raw.decode('utf-8-sig')
+              except UnicodeDecodeError: s=raw.decode('gb18030')
+              return html.document_fromstring(s)
+          rules={
+          19:('f02ff4ef','数字标签','2025年第5号','2025年7月29日',450),
+          20:('9e888e','食品添加剂滥用问题综合治理方案','国务院食安办等六部门关于印发','及时向上级机关报告。',1200),
+          21:('c494e262','肉制品','第一章','本表按照可食用动物肠衣相关标准汇总，仅供参考。',6000)}
+          def body(root,i):
+              for el in root.xpath('//script|//style|//nav|//footer|//noscript|//header|//aside|//*[@hidden]'): el.drop_tree()
+              for el in root.xpath('//p|//br|//div|//tr|//li|//h1|//h2|//td|//th'):
+                  el.tail=(' | ' if el.tag in ('td','th') else '\n')+(el.tail or '')
+              s='\n'.join(' '.join(t.split()) for t in root.xpath('//body')[0].text_content().splitlines() if t.strip())
+              _,keyword,start,end,limit=rules[i]
+              pattern=lambda t:r'\s*'.join(map(re.escape,t))
+              matches=list(re.finditer(pattern(start),s))
+              ends=list(re.finditer(pattern(end),s))
+              if not matches or not ends: return ''
+              t=s[matches[-1 if i==20 else 0].start():ends[-1].end()]
+              if not limit<=len(t)<=100000 or keyword not in re.sub(r'\s','',t) or re.search('网站地图|验证码|�',t): return ''
+              return t
+          def files(root,url):
+              seen=set()
+              for ref in root.xpath('//a/@href'):
+                  link=urldefrag(urljoin(url,ref.strip()))[0]
+                  u=urlsplit(link)
+                  if u.scheme!='https' or u.netloc not in ('zwfw.nhc.gov.cn','www.nhc.gov.cn'): continue
+                  if not re.search(r'\.(pdf|docx?|xlsx?|zip|rar|ofd)$',u.path,re.I): continue
+                  link=quote(link,safe=':/?=&%+;,@_-~.')
+                  if link not in seen:
+                      seen.add(link)
+                      yield link
+          def document(raw):
+              if raw.startswith(b'%PDF'):
+                  cmd=['pdftotext','-layout','-','-']
+              elif raw.startswith(bytes.fromhex('d0cf11e0')):
+                  cmd=['antiword','-m','UTF-8.txt','-']
+              elif raw.startswith(b'PK'):
+                  with zipfile.ZipFile(io.BytesIO(raw)) as z:
+                      if 'word/document.xml' not in z.namelist() or z.getinfo('word/document.xml').file_size>12000000: return ''
+                      tree=etree.fromstring(z.read('word/document.xml'),etree.XMLParser(resolve_entities=False,no_network=True))
+                      return '\n'.join(''.join(n.text or '' for n in p.iter('{*}t')) for p in tree.iter('{*}p'))
+              else: return ''
+              env={'PATH':'/usr/bin:/bin','LANG':'C.UTF-8','HOME':'/tmp'}
+              return subprocess.run(cmd,input=raw,capture_output=True,env=env,check=True,timeout=35).stdout.decode().strip()
+          def main():
+              save=os.environ['MODE']=='write'
+              rows=rpc()
+              done=added=skips=errors=0
+              with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as f:
+                  def log(t): print(t,file=f,flush=True)
+                  log('## 3.3 · '+('写入' if save else '预览')+'\n')
+                  def item(t,link=None):
+                      nonlocal done,added,skips
+                      label='附件' if link else '正文'
+                      if not (50<=len(t)<=300000 and len(re.findall('[一-鿿]',t))>=20 and not re.search('�|\\x00',t)):
+                          log(f'- ID {i} {label} 未通过检查，需人工核对')
+                          skips+=1
+                          return
+                      done+=1
+                      status='预览'
+                      if save:
+                          n=rpc(p_id=i,p_url=url,p_file=link,p_text=t) if link else rpc('foodreg_body_v1',p_id=i,p_url=url,p_body=t)
+                          added+=n
+                          status='已写入' if n else '已有或状态变化'
+                      clean=lambda s:re.sub('[^一-鿿a-zA-Z0-9，。、（）]',' ',s)
+                      log(f'- ID {i} {label} {status} {len(t)} 字符 · {clean(t[:55])} … {clean(t[-35:])}')
+                  for r in rows:
+                      i=int(r['id'])
+                      url=r['url']
+                      try:
+                          if i in rules:
+                              if not re.fullmatch(r'^https://www[.]samr[.]gov[.]cn/spscs/tzgg/art/[0-9]{4}/art_[a-zA-Z0-9_-]+[.]html$',url) or 'art_'+rules[i][0] not in url: raise ValueError()
+                              t=body(page(url),i)
+                              if i==20 and not t:
+                                  log('- ID 20 原栏目未匹配，请核对原网页')
+                              item(t)
+                          else:
+                              if not re.fullmatch(r'^https://zwfw[.]nhc[.]gov[.]cn/kzx/tzgg/sptjjxpzsp_224/[0-9]{6}/t[0-9]+_[0-9]+[.]html$',url): raise ValueError()
+                              links=list(files(page(url),url))
+                              log(f'- ID {i} 发现 {len(links)} 条附件链接')
+                              if not links or len(links)>8:
+                                  skips+=1
+                                  continue
+                              for link in links:
+                                  try: item(document(get(link)),link)
+                                  except Exception as e:
+                                      errors+=1
+                                      log(f'- ID {i} 附件异常 {type(e).__name__} {getattr(e,"code","")}')
+                      except Exception as e:
+                          errors+=1
+                          log(f'- ID {i} 页面异常 {type(e).__name__} {getattr(e,"code","")}')
+                  log(f'\n候选页 {len(rows)}，提取 {done} 项，新增 {added} 项，待核对 {skips}，异常 {errors}')
+              if errors or (rows and not done): raise SystemExit(1)
+          if __name__=='__main__': main()
+          PYTHON
