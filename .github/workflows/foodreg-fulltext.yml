@@ -1,5 +1,10 @@
 name: FoodReg Full Text
 on:
+  workflow_run:
+    workflows: ["FoodReg Intake"]
+    types: [completed]
+    branches: [main]
+
   workflow_dispatch:
     inputs:
       mode:
@@ -8,16 +13,23 @@ on:
         type: choice
         default: preview
         options: [preview, write]
+
 permissions: {}
+
 concurrency: foodreg-fulltext
+
 jobs:
   collect:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'schedule')
     runs-on: ubuntu-latest
     timeout-minutes: 14
     steps:
       - name: Fetch official pages
         env:
-          MODE: ${{ inputs.mode }}
+          MODE: ${{ github.event_name == 'workflow_run' && 'preview' || inputs.mode }}
           FOODREG_TOKEN: ${{ secrets.FOODREG_TOKEN }}
           SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
         shell: bash
